@@ -1,0 +1,42 @@
+name: render-tilang
+on:
+  workflow_dispatch:
+jobs:
+  frames:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]   # 20 x 90 frames (1785 total)
+    steps:
+      - uses: actions/checkout@v7
+      - name: unzip
+        run: unzip -o -q tilang-motor*.zip -x '.github/*'
+      - uses: actions/setup-node@v6
+        with: {node-version: 22}
+      - run: npm ci --prefix web
+      - run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core
+      - name: render frames
+        env:
+          CARTOON_SOFTWARE: "1"
+          CHROME: /usr/bin/google-chrome
+          CHUNK: ${{ matrix.chunk }}
+        run: node cartoon/make.mjs scene/scene.js frames --range $((CHUNK*90)):$((CHUNK*90+90))
+      - uses: actions/upload-artifact@v7
+        with: {name: "frames-${{ matrix.chunk }}", path: "frames/*.png", retention-days: 3}
+  video:
+    needs: frames
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: unzip -o -q tilang-motor*.zip 'audio/*'
+      - uses: actions/download-artifact@v8
+        with: {pattern: frames-*, path: frames, merge-multiple: true}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: join picture and sound
+        run: |
+          n=$(ls frames/*.png | wc -l); echo "$n frames"; test "$n" -eq 1785
+          ffmpeg -framerate 30 -i frames/%04d.png -i audio/mix.m4a -c:v libx264 -crf 17 -preset slow -pix_fmt yuv420p -af apad -c:a aac -b:a 160k -shortest -movflags +faststart tilang-motor.mp4
+      - uses: actions/upload-artifact@v7
+        with: {name: tilang-motor, path: tilang-motor.mp4}
